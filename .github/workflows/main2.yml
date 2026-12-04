@@ -1,0 +1,52 @@
+name: Windows RDP via Tailscale
+
+on:
+  workflow_dispatch:
+
+jobs:
+  windows-rdp:
+    runs-on: windows-latest
+    timeout-minutes: 99999
+
+    steps:
+      - name: Create RDP User
+        shell: pwsh
+        run: |
+          $username = "${{ secrets.RDP_USERNAME }}"
+          $password = "${{ secrets.RDP_PASSWORD }}"
+          if ([string]::IsNullOrWhiteSpace($username) -or [string]::IsNullOrWhiteSpace($password)) {
+            Write-Error "RDP_USERNAME and RDP_PASSWORD secrets must be set."
+            exit 1
+          }
+          $securePass = ConvertTo-SecureString $password -AsPlainText -Force
+          New-LocalUser -Name $username -Password $securePass -AccountNeverExpires -PasswordNeverExpires
+          Add-LocalGroupMember -Group "Administrators" -Member $username
+          Add-LocalGroupMember -Group "Remote Desktop Users" -Member $username
+
+      - name: Enable Remote Desktop & Firewall
+        shell: pwsh
+        run: |
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0
+          Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
+          Start-Service -Name TermService
+
+      - name: Connect to Tailscale
+        uses: tailscale/github-action@v4
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+          hostname: gh-rdp-${{ github.run_id }}
+
+      - name: Display Connection Info & Hold Session
+        shell: pwsh
+        run: |
+          $tsIP = & "$env:ProgramFiles\Tailscale\tailscale.exe" ip -4
+          Write-Host "=========================================="
+          Write-Host "RDP Tailscale IP : $tsIP"
+          Write-Host "RDP Username     : ${{ secrets.RDP_USERNAME }}"
+          Write-Host "RDP Password     : (hidden - use your secret)"
+          Write-Host "=========================================="
+          while ($true) {
+            Start-Sleep -Seconds 60
+          }
